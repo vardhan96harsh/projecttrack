@@ -980,6 +980,40 @@ router.post("/sync-offline", requireAuth, async (req, res) => {
 });
 
 
+/* ------------------------ ADMIN OVERLAY SUMMARY ---------------------------
+   GET /api/work-sessions/admin/overlay-summary
+   Lightweight metrics for the floating AdminOverlay pill (avoids heavy /admin/list polling).
+----------------------------------------------------------------------------- */
+router.get("/admin/overlay-summary", requireAuth, requireRole("admin"), async (req, res) => {
+  try {
+    const todayStr = ymd(new Date());
+    const [sessions, pendingCount] = await Promise.all([
+      WorkSession.find({ date: todayStr })
+        .select("user status accumulatedMinutes currentStart pausedAt lastHeartbeatAt segments")
+        .lean(),
+      ManualRemark.countDocuments({ status: "pending" }),
+    ]);
+
+    const activeUserIds = new Set();
+    let totalMins = 0;
+    for (const s of sessions) {
+      if (s.status === "active" && s.user) {
+        activeUserIds.add(String(s.user));
+      }
+      totalMins += calculateLiveSessionMinutes(s);
+    }
+
+    res.json({
+      activeCount: activeUserIds.size,
+      totalHours: (totalMins / 60).toFixed(1),
+      pendingCount: Number(pendingCount) || 0,
+    });
+  } catch (err) {
+    console.error("ADMIN OVERLAY SUMMARY ERROR:", err);
+    res.status(500).json({ error: "Failed to fetch overlay summary." });
+  }
+});
+
 /* ------------------------ ADMIN LIVE USER STATUS ---------------------------
    GET /api/work-sessions/admin/live-status
    Returns real-time list of all employees and their tracker usage status for today:
